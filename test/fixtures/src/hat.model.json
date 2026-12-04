@@ -1,0 +1,23 @@
+{
+  "className": "Accessory",
+  "children": [
+    {
+      "name": "Handle",
+      "className": "Part",
+      "children": [
+        { "name": "Attachment", "className": "Attachment" },
+        {
+          "name": "Mesh",
+          "className": "SpecialMesh",
+          "properties": {
+            "MeshType": { "Enum": 5 },
+            "MeshId": "http://www.roblox.com/asset/?id=1028604",
+            "TextureId": "rbxassetid://1028605",
+            "Scale": [1.25, -0.5, 3],
+            "VertexColor": [0.25, 0.5, 1]
+          }
+        }
+      ]
+    }
+  ]
+}

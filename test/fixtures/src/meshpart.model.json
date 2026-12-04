@@ -1,0 +1,13 @@
+{
+  "className": "Accessory",
+  "children": [
+    {
+      "name": "Handle",
+      "className": "MeshPart",
+      "properties": {
+        "MeshId": "rbxassetid://5555",
+        "TextureID": "rbxassetid://6666"
+      }
+    }
+  ]
+}

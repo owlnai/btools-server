@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "btools-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  // Public address. workers.dev stays on as a fallback.
+  "routes": [{ "pattern": "btools.owln.ai", "custom_domain": true }],
+  "workers_dev": true,
+  "r2_buckets": [{ "binding": "EXPORTS", "bucket_name": "btools-exports" }],
+  // Optional: per-user export rate limit. Remove this block to disable.
+  "ratelimits": [
+    { "name": "EXPORT_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  ]
+  // Secret (optional, needed for assets Roblox no longer serves anonymously):
+  //   wrangler secret put ROBLOX_API_KEY   (user-owned key with legacy-asset:manage)
+}

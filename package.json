@@ -1,0 +1,27 @@
+{
+  "name": "btools-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Drop-in replacement for the Building Tools by F3X export and asset-lookup server",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "fixtures": "node test/fixtures/build.mjs",
+    "plugin": "rojo build plugin/default.project.json -o dist/BToolsImporter.rbxmx"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "fzstd": "^0.1.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.0",
+    "wrangler": "^4.171.0"
+  },
+  "license": "MIT"
+}
