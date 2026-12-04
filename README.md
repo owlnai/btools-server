@@ -4,67 +4,72 @@
 
 # btools-server
 
-A replacement for the server behind [Building Tools by F3X](https://github.com/F3XTeam/RBX-Building-Tools) (`f3xteam.com/bt`), which no longer responds. It runs on Cloudflare Workers, keeps exports in R2, and comes with a Studio plugin to import them.
+A drop-in replacement for the server behind [Building Tools by F3X](https://github.com/F3XTeam/RBX-Building-Tools) (`f3xteam.com/bt`), which no longer responds. It runs on Cloudflare Workers, stores exports in R2, and includes a [Roblox Studio plugin](https://create.roblox.com/store/asset/77796320275565/BTools-Revived-Importer) to import builds.
 
-BTools only needs a different host. The paths, request bodies and responses are the ones `SyncAPI.lua` already sends and reads.
+You can use the public instance (https://btools.owln.ai) with auto-generated API docs, or self-host your own!
+
+BTools only needs a different host. The rest was reverse-engineered so the API contract (paths, request bodies, and response) matches Sync.lua anyways.
 
 ## API
-
-The API reference is at [`https://btools.owln.ai`](https://btools.owln.ai) (Scalar), from the OpenAPI 3.1 document at `/openapi.json` (`src/openapi.ts`). The route tests check every real response against that document, so it can't drift from the code.
+(see [`/openapi.json`](src/openapi.ts))
 
 | Route | Called by | Request | Response |
 | --- | --- | --- | --- |
-| `POST /bt/export` | `SyncAPI` `Export` (Shift-P) | JSON `{ data, version, userId }`, `data` being the JSON build from `SerializationV3`. Roblox gzips the body (`PostAsync(..., compress = true)`) | `{ "success": true, "id": "4k6p7" }` |
-| `GET /bt/export/:code` | Studio import plugin | | `{ success, id, version, data, createdAt }` |
-| `GET /bt/getFirstMeshData/:assetId` | Mesh tool, when you type an ID | | `{ success, meshID, textureID, tint: {x,y,z}, scale: {x,y,z} }`, always as a 200 response. A model with no mesh returns `{ "success": false }`, so the tool keeps the ID as typed |
-| `GET /bt/getDecalImageID/:assetId` | Texture and Mesh tools | | Image ID as plain text. When there's no image the server answers 404, so `GetAsync` throws and the tool keeps the ID as typed |
+| `POST /bt/export` | `SyncAPI` `Export` (Shift+P) | JSON `{ data, version, userId }`, where `data` is the JSON build from `SerializationV3`. Roblox gzips the body (`PostAsync(..., compress = true)`) | `{ "success": true, "id": "4k6p7" }` |
+| `GET /bt/export/:code` | Studio import plugin | — | `{ success, id, version, data, createdAt }` |
+| `GET /bt/getFirstMeshData/:assetId` | Mesh tool (when entering an ID) | — | `{ success, meshID, textureID, tint: {x,y,z}, scale: {x,y,z} }`, always HTTP `200`. A model with no mesh returns `{ "success": false }`, so the tool keeps the ID as typed |
+| `GET /bt/getDecalImageID/:assetId` | Texture and Mesh tools | — | Image ID as plain text. When no image is found, returns `404` so `GetAsync` throws and the tool keeps the ID as typed |
 
 ## Changes from the original
 
-- **No database server.** Exports are R2 objects under `exports/<code>.json`.
-- **Codes are easy to type.** Each code is 5 characters long, like the in-game codes F3X's server gave out (games that check the length keep working). Codes use no characters that look alike (`0/o`, `1/l/i`) and are case-insensitive.
-- **Exports are validated.** Gzipped bodies are inflated with a size cap, and only something that looks like a BTools build is stored, so the server can't be used as a free file host.
-- **Per-user rate limit.** A Workers rate limit binding (20 exports a minute per user) can be removed in `wrangler.jsonc`.
-- **Asset lookups read today's formats.** The server reads binary `.rbxm` (LZ4 and zstd, including the new `Content` property type that `MeshContent`/`TextureContent` use) as well as XML `.rbxmx`. It also handles MeshPart handles and clothing templates. Results are cached at the edge for a week.
-- **Assets that need sign-in.** Roblox now requires authentication for many assets. Set `ROBLOX_API_KEY` to a user-owned Open Cloud key with the `legacy-asset:manage` scope. Without a key, the server tries anonymous delivery, which still works for older catalog items.
+- **No database server.** Exports are stored directly as R2 objects under `exports/<code>.json`.
+- **Easy-to-type codes.** Each code is 5 characters long, matching what the original F3X server generated (so games that check code length keep working). Codes are case-insensitive and skip lookalike characters (`0`/`o`, `1`/`l`/`i`).
+- **Validated exports.** Gzipped payloads are inflated with a size cap and checked to make sure they actually look like a BTools build, preventing the server from being abused as a free file host.
+- **Per-user rate limiting.** Uses a Workers rate-limit binding set to 20 exports per minute per user, which you can adjust or remove in `wrangler.jsonc`.
+- **Modern Roblox asset support.** Parses both binary `.rbxm` (LZ4 and zstd, including the newer `Content` property type used by `MeshContent`/`TextureContent`) and XML `.rbxmx`, plus `MeshPart` handles and clothing templates. Lookups are cached at the edge for 7 days.
+- **Authenticated asset lookups.** Since Roblox now requires authentication for many assets, you can set `ROBLOX_API_KEY` to a user-owned Open Cloud key with the `legacy-asset:manage` scope. If omitted, the server falls back to anonymous delivery, which still works for older catalog items.
 
-## Develop
+## Development
 
 ```bash
 pnpm install
-pnpm test          # unit and route tests (fixtures in test/fixtures, rebuild with `pnpm fixtures`)
+pnpm test          # unit and route tests (fixtures in test/fixtures; rebuild with `pnpm fixtures`)
 pnpm typecheck
-pnpm dev           # wrangler dev on :8787 with a local R2
-pnpm plugin        # builds dist/BToolsImporter.rbxmx with Rojo
+pnpm dev           # run wrangler dev on :8787 with local R2
+pnpm plugin        # build dist/BToolsImporter.rbxmx with Rojo
+
 ```
 
-## Deploy
+## Deployment
 
 ```bash
 pnpm exec wrangler login
 pnpm exec wrangler r2 bucket create btools-exports
-pnpm exec wrangler secret put ROBLOX_API_KEY   # optional, see above
+pnpm exec wrangler secret put ROBLOX_API_KEY   # optional; see above
 pnpm run deploy
+
 ```
 
-Live at `https://btools.owln.ai/bt` (custom domain in `wrangler.jsonc`), which is the default in `plugin/src/Config.luau`. Change it there if it moves. `https://btools-server.unai.workers.dev/bt` serves the same Worker; set `workers_dev` to `false` to turn it off.
+To configure a custom domain, please set one via `wrangler.jsonc`, which is also the default in `plugin/src/Config.luau`. Keep in mind that the public's instance real worker domain `https://btools-server.unai.workers.dev/bt` points to the same Worker; set `workers_dev` to `false` in `wrangler.jsonc` to disable it.
 
 ## Pointing games at it
 
-BTools hardcodes `http://f3xteam.com/bt` and auto-updates from F3X's own Roblox assets, so a game only reaches this server once it keeps its own copy of the tool with the three URLs changed. In Studio, run this in the command bar. It loads the current official tool (asset `142785488`), points it here, turns auto-updating off (the updater would swap it back to F3X's copy) and puts it in `ServerStorage`:
+BTools hardcodes `http://f3xteam.com/bt` and auto-updates from F3X's Roblox asset, so a game will only use this server if it distributes a patched copy of the tool. Run the following snippet in the Roblox Studio **Command Bar** to load the official tool (asset `142785488`), rewrite its three server URLs, disable auto-updating so it doesn't revert itself, and place it in `ServerStorage`:
 
 ```lua
 local tool = game:GetObjects("rbxassetid://142785488")[1]
 local sync = tool.SyncAPI.SyncModule
-local source, count = sync.Source:gsub("http://f3xteam%.com/bt/", "https://btools.owln.ai/bt/")
+local source, count = sync.Source:gsub("http://f3xteam%.com/bt/", "[https://btools.owln.ai/bt/](https://btools.owln.ai/bt/)")
 assert(count == 3, "expected 3 URLs, found " .. count)
 sync.Source = source
 tool.AutoUpdate.Value = false
 tool.Parent = game:GetService("ServerStorage")
 ```
 
-Then give players that copy instead of loading F3X's module (`require(580330877)`, which is what Adonis's `:btools` does). Games need **Allow HTTP Requests** on. Code a game wrote against the old server (checking for 5-character codes, fetching `/bt/export/<code>`) keeps working: only the host changes.
+To set it back...should BTools ever come back just run the same code but just run the same script in reverse (replace btools with f3xteam, and re-enable AutoUpdate). 
+
+Give players that copy instead of loading F3X's live module (`require(580330877)`, which is what Adonis's `:btools` command uses), and make sure **Allow HTTP Requests** is enabled in **Game Settings > Security**. Any game code written against the original server (checking for 5-character codes or fetching `/bt/export/<code>`) will continue working without changes.
 
 ## Studio plugin
 
-`plugin/` contains a Rojo project. In Studio, click **Building Tools → Import**, type the code, and press Enter. The build lands in the workspace as one model, selected, as a single undo step. Any property that no longer applies is skipped and noted in Output, so the rest of the import still goes through.
+Install **[BTools Revived Importer](https://create.roblox.com/store/asset/77796320275565/BTools-Revived-Importer)** from the Roblox Creator Store (or build it from the Rojo project in `plugin/`). In Studio, click **Building Tools → Import**, enter an export code, and press **Enter**. The build is inserted into `Workspace` as a selected `Model` in a single undo step. Any deprecated or inapplicable properties are skipped and noted in Output so the rest of the build still imports cleanly.
