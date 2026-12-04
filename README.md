@@ -10,6 +10,11 @@ You can use the public instance (https://btools.owln.ai) with auto-generated API
 
 BTools only needs a different host. The rest was reverse-engineered so the API contract (paths, request bodies, and response) matches Sync.lua anyways.
 
+
+> [!WARNING]
+> This server does NOT contain the old F3X builds. If you happen to somehow have them, happy to work on a backfill! Open an issue or contact me.
+
+
 ## API
 (see [`/openapi.json`](src/openapi.ts))
 
