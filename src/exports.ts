@@ -5,6 +5,9 @@ const ID_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz' // no 0/o, 1/l/i
 const ID_LENGTH = 5 // what F3X's server handed out in-game, so games that check code length keep working
 export const ID_PATTERN = new RegExp(`^[${ID_ALPHABET}]{${ID_LENGTH}}$`)
 
+// With ~28.6 million codes, needing more than a couple of draws means something is wrong
+const MAX_CODE_ATTEMPTS = 10
+
 const MAX_BODY_BYTES = 8 * 1024 * 1024 // as sent (usually gzipped)
 const MAX_JSON_BYTES = 32 * 1024 * 1024 // once inflated
 
@@ -111,20 +114,25 @@ export async function createExport(request: Request, env: ExportEnv): Promise<Re
     if (!success) return failure('Too many exports, try again in a minute', 429)
   }
 
-  let id = newId()
-  while (await env.EXPORTS.head(keyFor(id))) id = newId()
-
-  await env.EXPORTS.put(keyFor(id), parsed.data, {
-    httpMetadata: { contentType: 'application/json' },
-    customMetadata: {
-      version: String(parsed.version),
-      createdAt: new Date().toISOString(),
-      ...(parsed.userId ? { userId: String(parsed.userId) } : {}),
-    },
-  })
-
-  // BTools reads `success` and shows `id` to the player
-  return json({ success: true, id })
+  const metadata = {
+    version: String(parsed.version),
+    createdAt: new Date().toISOString(),
+    ...(parsed.userId ? { userId: String(parsed.userId) } : {}),
+  }
+  // Claim a fresh code with a create-only write: R2 checks the code is free at
+  // the moment it commits, so two exports drawing the same code at once can't
+  // overwrite each other. The loser gets null and draws again.
+  for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
+    const id = newId()
+    const stored = await env.EXPORTS.put(keyFor(id), parsed.data, {
+      onlyIf: new Headers({ 'if-none-match': '*' }),
+      httpMetadata: { contentType: 'application/json' },
+      customMetadata: metadata,
+    })
+    // BTools reads `success` and shows `id` to the player
+    if (stored) return json({ success: true, id })
+  }
+  throw new Error(`No free export code after ${MAX_CODE_ATTEMPTS} attempts`)
 }
 
 export async function getExport(rawId: string, env: ExportEnv): Promise<Response> {

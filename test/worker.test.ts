@@ -9,11 +9,11 @@ import { openApiSpec } from '../src/openapi'
 
 class MemoryR2 {
   objects = new Map<string, { body: string; customMetadata: Record<string, string>; uploaded: Date }>()
-  async head(key: string) {
-    return this.objects.has(key) ? {} : null
-  }
-  async put(key: string, body: string, opts: { customMetadata: Record<string, string> }) {
+  async put(key: string, body: string, opts: { customMetadata: Record<string, string>; onlyIf?: HeadersInit }) {
+    // Create-only writes (If-None-Match: *) return null when the key is taken, as R2 does
+    if (opts.onlyIf && new Headers(opts.onlyIf).get('if-none-match') === '*' && this.objects.has(key)) return null
     this.objects.set(key, { body, customMetadata: opts.customMetadata, uploaded: new Date() })
+    return {}
   }
   async get(key: string) {
     const o = this.objects.get(key)
@@ -40,7 +40,10 @@ beforeEach(() => {
   cache.clear()
   stubCache()
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 // A build exactly as SerializationV3.SerializeModel encodes it: one red part in a model
 const build = JSON.stringify({
@@ -50,6 +53,12 @@ const build = JSON.stringify({
     [0, 1, '', 4, 1, 2, 0, 5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 256, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
   ],
 })
+
+/** Makes each crypto.getRandomValues call fill its array with the next byte in `draws`. */
+const fixRandomBytes = (draws: number[], fallback = 2) =>
+  vi
+    .spyOn(crypto, 'getRandomValues')
+    .mockImplementation(((array: Uint8Array) => array.fill(draws.shift() ?? fallback)) as unknown as typeof crypto.getRandomValues)
 
 /** HttpService:PostAsync(url, JSONEncode{...}, ApplicationJson, compress = true) */
 const robloxExport = (body: unknown) =>
@@ -91,6 +100,25 @@ describe('POST /bt/export', () => {
     const huge = JSON.stringify({ data: JSON.stringify({ Items: [] }) + ' '.repeat(40 * 1024 * 1024), version: 3 })
     const res = await call('/bt/export', { method: 'POST', body: gzipSync(huge) })
     expect(res.status).toBe(413)
+  })
+
+  it('never overwrites an export when a new one draws a taken code', async () => {
+    // Random bytes that make newId() draw 22222, 22222 again, then 33333
+    fixRandomBytes([0, 0, 1])
+    const first = (await (await robloxExport({ data: build, version: 3, userId: 1 })).json()) as { id: string }
+    const other = JSON.stringify({ Version: 3, Items: [] })
+    const second = (await (await robloxExport({ data: other, version: 3, userId: 2 })).json()) as { id: string }
+    expect([first.id, second.id]).toEqual(['22222', '33333'])
+    expect(await (await call('/bt/export/22222')).json()).toMatchObject({ data: build })
+    expect(await (await call('/bt/export/33333')).json()).toMatchObject({ data: other })
+  })
+
+  it('gives up with a server error if it keeps drawing taken codes', async () => {
+    fixRandomBytes([], 0)
+    await robloxExport({ data: build, version: 3, userId: 1 })
+    const res = await robloxExport({ data: build, version: 3, userId: 1 })
+    expect(res.status).toBe(500)
+    expect(env.EXPORTS.objects.size).toBe(1)
   })
 
   it('applies the per-user rate limit when configured', async () => {
