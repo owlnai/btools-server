@@ -8,7 +8,7 @@ A drop-in replacement for the server behind [Building Tools by F3X](https://gith
 
 You can use the public instance (https://btools.owln.ai) with auto-generated API docs, or self-host your own!
 
-BTools only needs a different host. The rest was reverse-engineered so the API contract (paths, request bodies, and response) matches Sync.lua anyways.
+BTools only needs a different host. The API was rebuilt from the requests the tool itself sends (`SyncAPI.lua`), so the paths, request bodies and responses are the ones it already expects.
 
 
 > [!WARNING]
@@ -42,7 +42,6 @@ pnpm test          # unit and route tests (fixtures in test/fixtures; rebuild wi
 pnpm typecheck
 pnpm dev           # run wrangler dev on :8787 with local R2
 pnpm plugin        # build dist/BToolsImporter.rbxmx with Rojo
-
 ```
 
 ## Deployment
@@ -52,10 +51,9 @@ pnpm exec wrangler login
 pnpm exec wrangler r2 bucket create btools-exports
 pnpm exec wrangler secret put ROBLOX_API_KEY   # optional; see above
 pnpm run deploy
-
 ```
 
-To configure a custom domain, please set one via `wrangler.jsonc`, which is also the default in `plugin/src/Config.luau`. Keep in mind that the public's instance real worker domain `https://btools-server.unai.workers.dev/bt` points to the same Worker; set `workers_dev` to `false` in `wrangler.jsonc` to disable it.
+To use your own domain, change the `routes` entry in `wrangler.jsonc`, and `DEFAULT_SERVER_URL` in `plugin/src/Config.luau` so the plugin points at it. The Worker also answers on its `workers.dev` address (for the public instance, `https://btools-server.unai.workers.dev/bt`); set `workers_dev` to `false` in `wrangler.jsonc` to turn that off.
 
 ## Pointing games at it
 
@@ -64,16 +62,37 @@ BTools hardcodes `http://f3xteam.com/bt` and auto-updates from F3X's Roblox asse
 ```lua
 local tool = game:GetObjects("rbxassetid://142785488")[1]
 local sync = tool.SyncAPI.SyncModule
-local source, count = sync.Source:gsub("http://f3xteam%.com/bt/", "[https://btools.owln.ai/bt/](https://btools.owln.ai/bt/)")
+local source, count = sync.Source:gsub("http://f3xteam%.com/bt/", "https://btools.owln.ai/bt/")
 assert(count == 3, "expected 3 URLs, found " .. count)
 sync.Source = source
 tool.AutoUpdate.Value = false
 tool.Parent = game:GetService("ServerStorage")
 ```
 
-To set it back...should BTools ever come back just run the same code but just run the same script in reverse (replace btools with f3xteam, and re-enable AutoUpdate). 
+If F3X's server ever comes back, undo it on that copy with `gsub("https://btools%.owln%.ai/bt/", "http://f3xteam.com/bt/")` and `tool.AutoUpdate.Value = true`.
 
-Give players that copy instead of loading F3X's live module (`require(580330877)`, which is what Adonis's `:btools` command uses), and make sure **Allow HTTP Requests** is enabled in **Game Settings > Security**. Any game code written against the original server (checking for 5-character codes or fetching `/bt/export/<code>`) will continue working without changes.
+Give players that copy instead of loading F3X's live module (`require(580330877)`, which is what Adonis's `:btools` command uses), and make sure **Allow HTTP Requests** is enabled in **Game Settings > Security**. Game code written against the original server, such as checking for 5-character codes or fetching `/bt/export/<code>`, should only need the new host. Downloads answer `{ success, id, version, data, createdAt }`, with `data` as the build's JSON text.
+
+### Fork3X
+
+[Fork3X](https://github.com/VikkoMakesStuff/Fork3X) keeps its two server addresses in add-ons: `Addons/Export` (exports) and `Addons/MeshPartToData` (mesh lookups, as a fallback). Its save slots use your game's DataStore and don't need this server. Run this in the Command Bar, with `fork3x` set to wherever your game keeps the tool:
+
+```lua
+local fork3x = game:GetService("StarterPack").Fork3X
+local count = 0
+for _, module in fork3x.Addons:GetDescendants() do
+	if module:IsA("ModuleScript") then
+		local source, found = module.Source:gsub("http://f3xteam%.com/bt/", "https://btools.owln.ai/bt/")
+		if found > 0 then
+			module.Source = source
+			count += found
+		end
+	end
+end
+print(`Patched {count} Fork3X addresses`) -- 2 for stock Fork3X
+```
+
+Fork3X's auto-updater moves your game's `Addons` folder into the new version, so the change survives updates. Its Export sends the same request as BTools, but it hasn't been tested with stock Fork3X yet: [open an issue](https://github.com/owlnai/btools-server/issues) if it doesn't work.
 
 ## Studio plugin
 
